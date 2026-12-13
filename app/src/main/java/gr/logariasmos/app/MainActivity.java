@@ -262,7 +262,7 @@ public class MainActivity extends Activity {
                     arr.put(o);
                 }
                 runJs("window.receiveFiles&&window.receiveFiles(" + arr.toString() + ")");
-            } catch (Exception e) { toast("Δεν άνοιξε το αρχείο."); }
+            } catch (Throwable e) { toast("Δεν άνοιξε το αρχείο: " + e.getClass().getSimpleName()); }
         }).start();
     }
 
@@ -295,8 +295,15 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < n; i++) result[i] = data.getClipData().getItemAt(i).getUri();
             } else if (data.getData() != null) result = new Uri[]{data.getData()};
         }
-        fileCallback.onReceiveValue(result);
+        // Read the chosen files here (reliable for content:// from Drive/Λήψεις) and hand them to the page,
+        // instead of letting the WebView read them through <input type=file>.
+        fileCallback.onReceiveValue(null);
         fileCallback = null;
+        if (result != null && result.length > 0) {
+            List<Uri> l = new ArrayList<>();
+            for (Uri u : result) if (u != null) l.add(u);
+            if (!l.isEmpty()) sendFilesToPage(l);
+        }
     }
 
     private void toast(String m) { ui.post(() -> Toast.makeText(this, m, Toast.LENGTH_LONG).show()); }
