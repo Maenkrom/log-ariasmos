@@ -1,0 +1,17 @@
+name: Καθαρισμός σημειώσεων εκδόσεων
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Αφαίρεση γραμμών υπογραφής από τις σημειώσεις
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for t in $(gh release list --limit 100 --json tagName --jq '.[].tagName'); do
+            gh release view "$t" --json body --jq .body | grep -viE '^[A-Za-z-]+-(by|session):|claude' > notes.txt || true
+            gh release edit "$t" --notes-file notes.txt
+          done

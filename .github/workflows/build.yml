@@ -39,4 +39,4 @@ jobs:
         run: |
           V=1.0.${{ github.run_number }}
           cp app/build/outputs/apk/release/app-release.apk log-ariasmos-$V.apk
-          gh release create v$V log-ariasmos-$V.apk --title "Log-αριασμός $V" --notes "$(git log -1 --pretty=%B)"
+          gh release create v$V log-ariasmos-$V.apk --title "Log-αριασμός $V" --notes "$(git log -1 --pretty=%B | grep -viE '^[A-Za-z-]+-(by|session):|claude')"
