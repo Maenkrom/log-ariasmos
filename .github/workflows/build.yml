@@ -13,23 +13,28 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
       - name: Keystore
+        id: ks
         env: { KEYSTORE_B64: '${{ secrets.KEYSTORE_B64 }}' }
         run: |
-          if [ -z "$KEYSTORE_B64" ]; then echo "::error::Missing KEYSTORE_B64 secret"; exit 1; fi
+          if [ -z "$KEYSTORE_B64" ]; then echo "::warning::Λείπει το secret KEYSTORE_B64: χτίζεται δοκιμαστικό APK χωρίς Release"; echo "signed=false" >> $GITHUB_OUTPUT; exit 0; fi
           echo "$KEYSTORE_B64" | base64 -d > $RUNNER_TEMP/release.jks
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
+          echo "signed=true" >> $GITHUB_OUTPUT
       - name: Build
         env:
           VERSION_CODE: ${{ github.run_number }}
           UPDATE_REPO: ${{ github.repository }}
-          KEYSTORE_FILE: ${{ runner.temp }}/release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: gradle --no-daemon assembleRelease
+      - uses: actions/upload-artifact@v4
+        if: steps.ks.outputs.signed != 'true'
+        with: { name: log-ariasmos-test-apk, path: app/build/outputs/apk/release/*.apk }
       - name: Release
+        if: steps.ks.outputs.signed == 'true'
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           V=1.0.${{ github.run_number }}
