@@ -70,8 +70,78 @@ public class MainActivity extends Activity {
     private long updateDownloadId = -1;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
+    private File crashFile() { return new File(getFilesDir(), "last-crash.txt"); }
+
+    private void installCrashLogger() {
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try (java.io.PrintWriter w = new java.io.PrintWriter(new java.io.FileWriter(crashFile()))) {
+                w.println("Log-αριασμός " + BuildConfig.VERSION_NAME + " · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ") · " + Build.MANUFACTURER + " " + Build.MODEL);
+                e.printStackTrace(w);
+            } catch (Exception ignored) { }
+            if (prev != null) prev.uncaughtException(t, e);
+        });
+    }
+
+    private void showLastCrash() {
+        File f = crashFile();
+        if (!f.exists()) return;
+        String txt;
+        try { txt = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8"); } catch (Exception e) { txt = ""; }
+        f.delete();
+        final String report = txt.length() > 4000 ? txt.substring(0, 4000) : txt;
+        new AlertDialog.Builder(this).setTitle("Η εφαρμογή έκλεισε απρόσμενα την προηγούμενη φορά")
+                .setMessage("Αν θέλεις να διορθωθεί, πάτησε «Αντιγραφή» και στείλε το κείμενο. Δεν περιέχει δεδομένα λογαριασμών.\n\n" + report)
+                .setPositiveButton("Αντιγραφή", (d, w) -> {
+                    android.content.ClipboardManager cb = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    cb.setPrimaryClip(android.content.ClipData.newPlainText("Log-αριασμός σφάλμα", report));
+                    toast("Αντιγράφηκε.");
+                })
+                .setNegativeButton("Κλείσιμο", null).show();
+    }
+
+    private static final int REQ_PERMS = 52;
+
+    /** First start: explain in plain Greek what each permission is for, then ask for the runtime ones. */
+    private void showPermissionsIntro(boolean force) {
+        SharedPreferences sp = getSharedPreferences("app", MODE_PRIVATE);
+        if (!force && sp.getBoolean("permsIntroShown", false)) return;
+        sp.edit().putBoolean("permsIntroShown", true).apply();
+        String msg = "Για να δουλεύει σωστά, το Log-αριασμός χρειάζεται:\n\n"
+                + "📄 Αρχεία: για να ανοίγεις τα PDF των λογαριασμών σου. Βλέπει μόνο όσα διαλέγεις εσύ κάθε φορά.\n\n"
+                + "💾 Αποθήκευση: για να σώζει αντίγραφα ασφαλείας, Excel και αναφορές στις Λήψεις → Log-ariasmos.\n\n"
+                + "🔔 Ειδοποιήσεις: για να βλέπεις την πρόοδο όταν κατεβαίνει μια ενημέρωση.\n\n"
+                + "⬇️ Εγκατάσταση ενημερώσεων: για να εγκαθιστά μόνη της τη νέα έκδοση από το GitHub. Θα σου ζητηθεί την πρώτη φορά που θα υπάρξει ενημέρωση.\n\n"
+                + "Τα δεδομένα σου μένουν μόνο σε αυτή τη συσκευή. Η εφαρμογή συνδέεται στο διαδίκτυο μόνο για να ελέγξει αν υπάρχει νέα έκδοση.";
+        new AlertDialog.Builder(this).setTitle("Άδειες της εφαρμογής").setMessage(msg).setCancelable(false)
+                .setPositiveButton("Συνέχεια", (d, w) -> requestRuntimePerms())
+                .setNegativeButton("Όχι τώρα", null).show();
+    }
+
+    private void requestRuntimePerms() {
+        List<String> need = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            need.add(android.Manifest.permission.POST_NOTIFICATIONS);
+        if (Build.VERSION.SDK_INT <= 28 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            need.add(android.Manifest.permission.WRITE_EXTERNAL_STORAGE);
+        if (Build.VERSION.SDK_INT <= 32 && checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            need.add(android.Manifest.permission.READ_EXTERNAL_STORAGE);
+        if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), REQ_PERMS);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req != REQ_PERMS) return;
+        for (int r : res) if (r != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            toast("Χωρίς κάποιες άδειες, ορισμένες λειτουργίες ίσως δεν δουλεύουν. Μπορείς να τις αλλάξεις από Ρυθμίσεις → Άδειες.");
+            return;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        installCrashLogger();
         super.onCreate(savedInstanceState);
         web = new WebView(this);
         setContentView(web);
@@ -132,9 +202,13 @@ public class MainActivity extends Activity {
         else web.loadUrl(APP_URL);
 
         handleIncoming(getIntent());
-        registerReceiver(downloadDone, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-                Build.VERSION.SDK_INT >= 33 ? Context.RECEIVER_EXPORTED : 0);
-        ui.postDelayed(() -> checkUpdate(false), 2500);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadDone, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), Context.RECEIVER_EXPORTED);
+            else registerReceiver(downloadDone, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE));
+        } catch (Exception ignored) { }
+        ui.post(this::showLastCrash);
+        ui.postDelayed(() -> showPermissionsIntro(false), 600);
+        ui.postDelayed(() -> { try { checkUpdate(false); } catch (Exception ignored) { } }, 4000);
     }
 
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); web.saveState(out); }
@@ -244,7 +318,13 @@ public class MainActivity extends Activity {
                     toast("Αποθηκεύτηκε στις Λήψεις/Log-ariasmos: " + name);
                     return;
                 }
-                // Android 8–9: share the file instead
+                if (Build.VERSION.SDK_INT <= 28 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    File dl = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Log-ariasmos"); dl.mkdirs();
+                    try (OutputStream o = new java.io.FileOutputStream(new File(dl, name))) { o.write(data); }
+                    toast("Αποθηκεύτηκε στις Λήψεις/Log-ariasmos: " + name);
+                    return;
+                }
+                // otherwise: share the file instead
                 File dir = new File(getCacheDir(), "shared"); dir.mkdirs();
                 File f = new File(dir, name);
                 try (OutputStream o = new java.io.FileOutputStream(f)) { o.write(data); }
@@ -256,7 +336,8 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public void print(String title) { ui.post(() -> doPrint(title)); }
 
-        @JavascriptInterface public void checkUpdate(boolean manual) { MainActivity.this.checkUpdate(manual); }
+        @JavascriptInterface public void checkUpdate(boolean manual) { ui.post(() -> MainActivity.this.checkUpdate(manual)); }
+        @JavascriptInterface public void permissions() { ui.post(() -> showPermissionsIntro(true)); }
     }
 
     private void doPrint(String title) {
@@ -306,9 +387,11 @@ public class MainActivity extends Activity {
     }
 
     private boolean online() {
-        ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
-        return nc != null && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            return nc != null && nc.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Exception e) { return true; }
     }
 
     private void downloadUpdate(String url, String tag) {
